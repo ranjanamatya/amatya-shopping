@@ -1,6 +1,7 @@
 /*
  * Amatya Shopping: a private shopping list organised by shop.
- * Plain JavaScript. No build step, no server. Data is kept in this browser.
+ * Plain JavaScript with no build step. Data is kept in this browser, and
+ * js/sync.js can also share it between signed-in phones.
  */
 (function () {
   'use strict';
@@ -34,7 +35,9 @@
     { id: 'coles', name: 'Coles', emoji: '🛒', color: '#d4382c' },
     { id: 'chemist', name: 'Chemist', emoji: '💊', color: '#2563c9' },
     { id: 'other', name: 'Other', emoji: '🛍️', color: '#7552b8' }
-  ];
+  ].map((store, order) => ({ ...store, order }));
+  const DEFAULT_STORE_IDS = new Set(DEFAULT_STORES.map((s) => s.id));
+  const HISTORY_CHOICES = [3, 6, 12, 0]; // months; 0 keeps everything
   const STARTERS = ['Milk', 'Eggs', 'Bread', 'Onions', 'Basmati rice', 'Masoor dal', 'Turmeric', 'Wai Wai noodles'];
   const PAGE_TITLES = { list: 'Amatya Shopping', add: 'Quick Add', history: 'History', settings: 'Settings' };
 
@@ -76,19 +79,22 @@
 
   /* ───────────────────────── Saved data ───────────────────────── */
 
-  const text = (value, max = 80) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+  const text = (value, max = 80) => (typeof value === 'string'
+    ? value.trim().slice(0, max).replace(/\p{Surrogate}/gu, '').trim() // never leave half an emoji
+    : '');
   const number = (value, min, max, fallback) => {
     if (value === null || value === undefined || value === '') return fallback;
     const n = Number(value);
     return Number.isFinite(n) && n >= min && n <= max ? n : fallback;
   };
-  const safeId = (value) => (typeof value === 'string' && /^[\w-]{1,40}$/.test(value) ? value : uid());
+  const isId = (value) => typeof value === 'string' && /^[\w-]{1,40}$/.test(value) && !/^__.*__$/.test(value);
+  const safeId = (value) => (isId(value) ? value : uid());
   const list = (value) => (Array.isArray(value) ? value.filter((v) => v && typeof v === 'object') : []);
 
   function freshState() {
     return {
       version: 1,
-      settings: { name: '', currency: '$', budget: null, theme: 'auto', nepali: true },
+      settings: { name: '', currency: '$', budget: null, theme: 'auto', nepali: true, keepMonths: 12 },
       stores: DEFAULT_STORES.map((s) => ({ ...s })),
       items: [],
       trips: [],
@@ -109,6 +115,53 @@
     };
   }
 
+  /** The settings that everyone sharing the list sees. Name and colours stay personal. */
+  const cleanShared = (raw) => ({
+    currency: text(raw.currency, 3) || '$',
+    budget: number(raw.budget, 1, 1000000, null),
+    keepMonths: HISTORY_CHOICES.includes(raw.keepMonths) ? raw.keepMonths : 12
+  });
+
+  const cleanStore = (raw, order) => ({
+    id: safeId(raw.id),
+    name: text(raw.name, 30) || 'Shop',
+    emoji: text(raw.emoji, 8) || '🛍️',
+    color: /^#[0-9a-f]{6}$/i.test(raw.color) ? raw.color : STORE_COLORS[0],
+    order: number(raw.order, 0, 1e9, order)
+  });
+
+  const cleanItem = (raw) => ({
+    ...cleanLine(raw),
+    id: safeId(raw.id),
+    storeId: text(raw.storeId, 40) || DEFAULT_STORES[0].id,
+    done: raw.done === true,
+    addedAt: number(raw.addedAt, 0, 1e15, 0)
+  });
+
+  const cleanTrip = (raw) => ({
+    id: safeId(raw.id),
+    storeId: text(raw.storeId, 40),
+    storeName: text(raw.storeName, 30) || 'Shop',
+    storeEmoji: text(raw.storeEmoji, 8) || '🛍️',
+    date: Number.isNaN(Date.parse(raw.date)) ? new Date(0).toISOString() : String(raw.date),
+    total: number(raw.total, 0, 1000000, null),
+    items: list(raw.items).map(cleanLine).filter((item) => item.name)
+  });
+
+  const cleanMemory = (raw) => ({
+    name: text(raw.name),
+    ne: text(raw.ne),
+    emoji: text(raw.emoji, 8),
+    storeId: text(raw.storeId, 40),
+    cat: CATEGORY_BY_ID.has(raw.cat) ? raw.cat : 'other',
+    unit: UNITS.includes(raw.unit) ? raw.unit : 'pc',
+    unitPrice: number(raw.unitPrice, 0, 1000000, null),
+    count: number(raw.count, 0, 1e6, 0)
+  });
+
+  const byShopOrder = (a, b) => a.order - b.order || a.id.localeCompare(b.id);
+  const newestFirst = (a, b) => Date.parse(b.date) - Date.parse(a.date);
+
   /** Checks every value, so a damaged or edited backup cannot break the app. */
   function cleanState(raw) {
     const result = freshState();
@@ -116,93 +169,92 @@
 
     const settings = raw.settings || {};
     result.settings = {
+      ...cleanShared(settings),
       name: text(settings.name, 30),
-      currency: text(settings.currency, 3) || '$',
-      budget: number(settings.budget, 1, 1000000, null),
       theme: ['auto', 'light', 'dark'].includes(settings.theme) ? settings.theme : 'auto',
       nepali: settings.nepali !== false
     };
 
-    const stores = list(raw.stores)
-      .map((s) => ({
-        id: safeId(s.id),
-        name: text(s.name, 30) || 'Shop',
-        emoji: text(s.emoji, 8) || '🛍️',
-        color: /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : STORE_COLORS[0]
-      }));
+    const stores = list(raw.stores).map(cleanStore).sort(byShopOrder);
     if (stores.length) result.stores = stores;
-
-    const storeIds = new Set(result.stores.map((s) => s.id));
-    const validStore = (id) => (storeIds.has(id) ? id : result.stores[0].id);
-
-    result.items = list(raw.items)
-      .map((item) => ({
-        ...cleanLine(item),
-        id: safeId(item.id),
-        storeId: validStore(item.storeId),
-        done: item.done === true,
-        addedAt: number(item.addedAt, 0, 1e15, Date.now())
-      }))
-      .filter((item) => item.name);
-
-    result.trips = list(raw.trips)
-      .map((trip) => ({
-        id: safeId(trip.id),
-        storeId: text(trip.storeId, 40),
-        storeName: text(trip.storeName, 30) || 'Shop',
-        storeEmoji: text(trip.storeEmoji, 8) || '🛍️',
-        date: Number.isNaN(Date.parse(trip.date)) ? new Date().toISOString() : trip.date,
-        total: number(trip.total, 0, 1000000, null),
-        items: list(trip.items).map(cleanLine).filter((item) => item.name)
-      }));
+    result.items = list(raw.items).map(cleanItem).filter((item) => item.name);
+    result.trips = list(raw.trips).map(cleanTrip);
 
     if (raw.memory && typeof raw.memory === 'object') {
       Object.keys(raw.memory).forEach((key) => {
-        const m = raw.memory[key];
-        if (!m || typeof m !== 'object' || !text(m.name)) return;
-        result.memory[key.slice(0, 80)] = {
-          name: text(m.name),
-          ne: text(m.ne),
-          emoji: text(m.emoji, 8),
-          storeId: text(m.storeId, 40),
-          cat: CATEGORY_BY_ID.has(m.cat) ? m.cat : 'other',
-          unit: UNITS.includes(m.unit) ? m.unit : 'pc',
-          unitPrice: number(m.unitPrice, 0, 1000000, null),
-          count: number(m.count, 0, 1e6, 0)
-        };
+        const entry = raw.memory[key];
+        if (!entry || typeof entry !== 'object' || !text(entry.name)) return;
+        result.memory[text(key)] = cleanMemory(entry);
       });
     }
     return result;
   }
 
-  function loadState() {
+  const noSync = () => ({ enabled: false, linked: false, confirmed: Object.create(null) });
+
+  /** The list and the sync notes are saved together, so one can never be lost without the other. */
+  function loadSaved() {
     try {
       const saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(OLD_STORAGE_KEY);
-      return saved ? cleanState(JSON.parse(saved)) : freshState();
+      if (!saved) return { state: freshState(), syncInfo: noSync() };
+      const data = JSON.parse(saved);
+      const syncInfo = noSync();
+      // Sync notes are only trusted with a complete list. Otherwise an empty list
+      // could look like "everything was deleted" to the other phones.
+      if (data && data.sync && ['stores', 'items', 'trips'].every((key) => Array.isArray(data[key]))) {
+        syncInfo.enabled = data.sync.enabled === true;
+        syncInfo.linked = data.sync.linked === true;
+        Object.assign(syncInfo.confirmed, data.sync.confirmed);
+      }
+      return { state: cleanState(data), syncInfo };
     } catch (error) {
       console.error('Could not read the saved list', error);
       // Keep a copy of the unreadable data before anything overwrites it.
       try {
         localStorage.setItem(STORAGE_KEY + ':damaged', localStorage.getItem(STORAGE_KEY) || '');
       } catch (_) { /* storage is not available */ }
-      return freshState();
+      return { state: freshState(), syncInfo: noSync() };
     }
   }
 
-  let state = loadState();
+  let { state, syncInfo } = loadSaved();
+  let cloudSync = null;
 
-  function save() {
+  function persist() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, sync: syncInfo }));
     } catch (error) {
       console.error('Could not save the list', error);
       toast('Could not save. Your phone storage may be full, or private browsing is on.');
     }
   }
 
+  function save() {
+    persist();
+    if (cloudSync) cloudSync.push();
+  }
+
+  /** Removes history older than the chosen time, to keep storage small. */
+  function tripsOlderThan(months) {
+    if (!months) return [];
+    const limit = new Date();
+    limit.setMonth(limit.getMonth() - months);
+    return state.trips.filter((trip) => Date.parse(trip.date) < limit.getTime());
+  }
+
+  function pruneHistory() {
+    const old = new Set(tripsOlderThan(state.settings.keepMonths).map((trip) => trip.id));
+    if (!old.size) return;
+    state.trips = state.trips.filter((trip) => !old.has(trip.id));
+    save();
+    render();
+  }
+
   const ui = { tab: 'list', filter: 'all', target: 'auto', category: 'all', search: '' };
 
   const getStore = (id) => state.stores.find((s) => s.id === id);
+  // If another phone removed a shop, its items still show, under the first shop.
+  const shopIdOf = (item) => (getStore(item.storeId) ? item.storeId : state.stores[0].id);
 
   /* ───────────────────────── Item lookup ───────────────────────── */
 
@@ -286,7 +338,7 @@
     const parsed = parseEntry(input);
     if (!parsed.name) return null;
     const { entry, exact } = findInCatalog(parsed.name);
-    const name = (exact ? entry.name : capitalise(parsed.name)).slice(0, 80);
+    const name = text(exact ? entry.name : capitalise(parsed.name));
     const remembered = state.memory[norm(name)];
 
     const storeId = [forcedStoreId, remembered && remembered.storeId, entry && entry.store]
@@ -341,7 +393,7 @@
     const details = describe(input, forcedStoreId);
     if (!details) return null;
     const { typedQty, ...fields } = details;
-    const existing = state.items.find((i) => i.storeId === fields.storeId && norm(i.name) === norm(fields.name));
+    const existing = state.items.find((i) => shopIdOf(i) === fields.storeId && norm(i.name) === norm(fields.name));
 
     if (existing) {
       const wasDone = existing.done;
@@ -365,7 +417,7 @@
       return;
     }
     const [{ item, status }] = results;
-    const store = getStore(item.storeId);
+    const store = getStore(shopIdOf(item));
     if (status === 'exists') {
       toast(`${item.name} is already on your list`, 'Add 1 more', () => {
         setQuantity(item, round2(item.qty + stepFor(item.unit)), item.unit);
@@ -449,7 +501,7 @@
     $('item-qty').value = item.qty;
     $('item-unit').replaceChildren(...UNITS.map((u) => h('option', { value: u, selected: u === item.unit }, u === 'pc' ? 'pieces' : u)));
     $('item-stores').replaceChildren(...state.stores.map((s) =>
-      radioChip('item-store', s.id, `${s.emoji} ${s.name}`, s.id === item.storeId, { color: s.color })));
+      radioChip('item-store', s.id, `${s.emoji} ${s.name}`, s.id === shopIdOf(item), { color: s.color })));
     $('item-cat').replaceChildren(...CATALOG.categories.map((c) =>
       h('option', { value: c.id, selected: c.id === item.cat }, `${c.emoji} ${c.name}`)));
     $('item-price').value = item.price === null ? '' : item.price;
@@ -481,6 +533,8 @@
       if (item.price === null) state.memory[norm(item.name)].unitPrice = null;
       save();
       render();
+    } else {
+      toast('That item was removed on another phone.');
     }
     $('item-dialog').close();
   }
@@ -498,13 +552,13 @@
 
   function openFinish(storeId) {
     const store = getStore(storeId);
-    const bought = state.items.filter((i) => i.storeId === storeId && i.done);
+    const bought = state.items.filter((i) => shopIdOf(i) === storeId && i.done);
     if (!store || !bought.length) return;
     finishingStoreId = storeId;
 
     const allPriced = bought.every((i) => i.price !== null);
     const estimate = sumPrices(bought);
-    const left = state.items.filter((i) => i.storeId === storeId && !i.done).length;
+    const left = state.items.filter((i) => shopIdOf(i) === storeId && !i.done).length;
 
     $('finish-title').textContent = `Finish at ${store.name}`;
     $('finish-info').textContent = `${plural(bought.length, 'item')} in your trolley.` +
@@ -520,7 +574,7 @@
   function finishShopping(event) {
     event.preventDefault();
     const store = getStore(finishingStoreId);
-    const bought = state.items.filter((i) => i.storeId === finishingStoreId && i.done);
+    const bought = state.items.filter((i) => shopIdOf(i) === finishingStoreId && i.done);
     $('finish-dialog').close();
     if (!store || !bought.length) return;
 
@@ -561,7 +615,7 @@
   function listAsText() {
     const stores = state.stores.filter((s) => ui.filter === 'all' || s.id === ui.filter);
     const blocks = stores.map((store) => {
-      const lines = sortItems(state.items.filter((i) => i.storeId === store.id && !i.done))
+      const lines = sortItems(state.items.filter((i) => shopIdOf(i) === store.id && !i.done))
         .map((i) => `• ${i.name}${i.qty === 1 && i.unit === 'pc' ? '' : ` (${formatQty(i)})`}${i.note ? `: ${i.note}` : ''}`);
       return lines.length ? `${store.emoji} ${store.name}\n${lines.join('\n')}` : null;
     }).filter(Boolean);
@@ -700,7 +754,7 @@
 
   function renderList() {
     if (ui.filter !== 'all' && !getStore(ui.filter)) ui.filter = 'all';
-    const waiting = (id) => state.items.filter((i) => !i.done && (id === 'all' || i.storeId === id)).length;
+    const waiting = (id) => state.items.filter((i) => !i.done && (id === 'all' || shopIdOf(i) === id)).length;
     const pick = (id) => () => { ui.filter = id; renderList(); };
 
     fillChips($('store-chips'), [
@@ -711,11 +765,11 @@
     const selected = ui.filter === 'all' ? null : getStore(ui.filter);
     $('add-input').placeholder = selected ? `Add to ${selected.name}…` : 'Add item… milk, 2kg aalu';
 
-    const visible = state.items.filter((i) => !selected || i.storeId === selected.id);
+    const visible = state.items.filter((i) => !selected || shopIdOf(i) === selected.id);
     $('summary').replaceChildren(...(visible.length ? [summaryCard(visible)] : []));
 
     const cards = state.stores
-      .map((store) => ({ store, items: visible.filter((i) => i.storeId === store.id) }))
+      .map((store) => ({ store, items: visible.filter((i) => shopIdOf(i) === store.id) }))
       .filter((group) => group.items.length)
       .map((group) => storeCard(group.store, group.items));
     const groups = $('list-groups');
@@ -822,7 +876,7 @@
 
   function onListMatch(name) {
     return state.items.find((i) => !i.done && norm(i.name) === norm(name) &&
-      (ui.target === 'auto' || i.storeId === ui.target));
+      (ui.target === 'auto' || shopIdOf(i) === ui.target));
   }
 
   function tile(candidate) {
@@ -1024,6 +1078,11 @@
     $('set-currency').value = settings.currency;
     $('set-theme').value = settings.theme;
     $('set-nepali').checked = settings.nepali;
+    $('set-history').value = String(settings.keepMonths);
+    $('storage-note').textContent = syncInfo.linked
+      ? 'Your list is saved on this phone and online. Deleting something here also deletes it online.'
+      : 'Your list is saved only on this device. Save a backup now and then, or use it to move your list to a new phone.';
+    renderAccount();
     $('store-manager').replaceChildren(...state.stores.map((store) =>
       h('li', { color: store.color },
         h('button', { type: 'button', onclick: () => openStore(store.id) },
@@ -1063,8 +1122,13 @@
       color: pickedValue($('store-form'), 'store-color') || STORE_COLORS[0]
     };
     const store = getStore(editingStoreId);
-    if (store) Object.assign(store, values);
-    else state.stores.push({ id: uid(), ...values });
+    if (store) {
+      Object.assign(store, values);
+    } else if (editingStoreId) {
+      toast('That shop was removed on another phone.');
+    } else {
+      state.stores.push({ id: uid(), ...values, order: 1 + Math.max(...state.stores.map((s) => s.order)) });
+    }
     save();
     render();
     $('store-dialog').close();
@@ -1074,14 +1138,14 @@
     const store = getStore(editingStoreId);
     if (!store || state.stores.length < 2) return;
     const fallback = state.stores.find((s) => s.id !== store.id);
-    const count = state.items.filter((i) => i.storeId === store.id).length;
+    const count = state.items.filter((i) => shopIdOf(i) === store.id).length;
     $('store-dialog').close();
     confirmBox({
       title: `Delete ${store.name}?`,
       message: count ? `${plural(count, 'item')} will move to ${fallback.name}.` : 'Your history is kept.',
       okLabel: 'Delete shop', danger: true
     }, () => {
-      state.items.forEach((i) => { if (i.storeId === store.id) i.storeId = fallback.id; });
+      state.items.forEach((i) => { if (shopIdOf(i) === store.id) i.storeId = fallback.id; });
       state.stores = state.stores.filter((s) => s.id !== store.id);
       save();
       render();
@@ -1121,7 +1185,9 @@
     }
     confirmBox({
       title: 'Restore this backup?',
-      message: 'It will replace the list, shops and history on this device.',
+      message: syncInfo.linked
+        ? 'It will replace the shared list, shops and history for everyone who shares it.'
+        : 'It will replace the list, shops and history on this device.',
       okLabel: 'Restore'
     }, () => {
       state = cleanState(data);
@@ -1133,10 +1199,13 @@
   }
 
   function eraseAll() {
+    const shared = syncInfo.linked;
     confirmBox({
-      title: 'Erase everything?',
-      message: 'Your list, shops, history and settings will be deleted from this device. This cannot be undone.',
-      okLabel: 'Erase', danger: true
+      title: shared ? 'Erase for everyone?' : 'Erase everything?',
+      message: shared
+        ? 'The list, shops and history will be deleted online and for everyone who shares them. This cannot be undone.'
+        : 'Your list, shops, history and settings will be deleted from this device. This cannot be undone.',
+      okLabel: shared ? 'Erase for everyone' : 'Erase', danger: true
     }, () => {
       state = freshState();
       ui.filter = 'all';
@@ -1146,6 +1215,311 @@
       render();
       toast('Everything was erased');
     });
+  }
+
+  function changeHistoryLimit(event) {
+    const months = Number(event.target.value);
+    const old = tripsOlderThan(months).length;
+    const apply = () => {
+      state.settings.keepMonths = months;
+      save();
+      pruneHistory();
+      render();
+    };
+    if (!old) { apply(); return; }
+    event.target.value = String(state.settings.keepMonths); // unchanged until she agrees
+    confirmBox({
+      title: 'Delete older history?',
+      message: `${plural(old, 'older trip')} will be deleted${syncInfo.linked ? ' for everyone who shares the list' : ''}.`,
+      okLabel: 'Delete', danger: true
+    }, apply);
+  }
+
+  /* ───────────────────────── Sharing between phones ───────────────────────── */
+
+  // Firebase does not allow "/" in a record name.
+  const memoryId = (key) => `m_${encodeURIComponent(key.replace(/\p{Surrogate}/gu, ''))}`;
+
+  /** The shared data as separate records, so two phones can change different things safely. */
+  function sharedRecords() {
+    const records = new Map([['meta', cleanShared(state.settings)]]);
+    state.stores.forEach((s) => records.set(`stores/${s.id}`, cleanStore(s, 0)));
+    state.items.forEach((i) => records.set(`items/${i.id}`, cleanItem(i)));
+    state.trips.forEach((t) => records.set(`trips/${t.id}`, cleanTrip(t)));
+    Object.keys(state.memory).forEach((key) => {
+      records.set(`memory/${memoryId(key)}`, { key, ...cleanMemory(state.memory[key]) });
+    });
+    return records;
+  }
+
+  /** Checks a record that arrived from Firebase. */
+  function cleanRecord(path, data) {
+    const [kind, id] = path.split('/');
+    if (!data || typeof data !== 'object') return null;
+    if (kind === 'meta') return cleanShared(data);
+    if (kind === 'memory') {
+      const key = text(data.key);
+      return key && text(data.name) && memoryId(key) === id ? { key, ...cleanMemory(data) } : null;
+    }
+    if (!isId(id)) return null;
+    if (kind === 'stores') return cleanStore({ ...data, id }, 999);
+    if (kind === 'trips') return cleanTrip({ ...data, id });
+    const item = cleanItem({ ...data, id });
+    return item.name ? item : null;
+  }
+
+  /** Puts changes from other phones into the list. */
+  function applyRecords(changes) {
+    changes.forEach(({ path, data }) => {
+      const [kind, id] = path.split('/');
+      if (kind === 'meta') {
+        if (data) Object.assign(state.settings, data);
+      } else if (kind === 'memory') {
+        if (data) {
+          const { key, ...entry } = data;
+          state.memory[key] = entry;
+        } else {
+          const key = Object.keys(state.memory).find((k) => memoryId(k) === id);
+          if (key !== undefined) delete state.memory[key];
+        }
+      } else {
+        const index = state[kind].findIndex((record) => record.id === id);
+        if (!data) {
+          if (index !== -1) state[kind].splice(index, 1);
+        } else if (index !== -1) {
+          // Updating the same object keeps "Undo" and "Add 1 more" working.
+          Object.assign(state[kind][index], data);
+        } else {
+          state[kind].push({ ...data });
+        }
+      }
+    });
+    if (!state.stores.length) state.stores = DEFAULT_STORES.map((s) => ({ ...s }));
+    state.stores.sort(byShopOrder);
+    state.trips.sort(newestFirst);
+  }
+
+  const hasOwnList = () => state.items.length > 0 || state.trips.length > 0 ||
+    Object.keys(state.memory).length > 0 || state.stores.some((s) => !DEFAULT_STORE_IDS.has(s.id));
+
+  /** Adds this phone's own list to the shared one, without making doubles. */
+  function mergeOwnList(mine) {
+    const shopFor = new Map();
+    let order = Math.max(...state.stores.map((s) => s.order));
+    mine.stores.forEach((shop) => {
+      const match = getStore(shop.id) || state.stores.find((s) => norm(s.name) === norm(shop.name));
+      if (match) {
+        shopFor.set(shop.id, match.id);
+      } else if (!DEFAULT_STORE_IDS.has(shop.id) || mine.items.some((i) => i.storeId === shop.id)) {
+        order += 1;
+        state.stores.push({ ...shop, order });
+        shopFor.set(shop.id, shop.id);
+      }
+    });
+    const newShop = (id) => shopFor.get(id) || state.stores[0].id;
+    mine.items.forEach((item) => {
+      const storeId = newShop(item.storeId);
+      if (state.items.some((i) => shopIdOf(i) === storeId && norm(i.name) === norm(item.name))) return;
+      state.items.push({ ...item, storeId, id: state.items.some((i) => i.id === item.id) ? uid() : item.id });
+    });
+    mine.trips.forEach((trip) => {
+      if (!state.trips.some((t) => t.id === trip.id)) state.trips.push(trip);
+    });
+    state.trips.sort(newestFirst);
+    Object.keys(mine.memory).forEach((key) => {
+      if (!state.memory[key]) state.memory[key] = { ...mine.memory[key], storeId: newShop(mine.memory[key].storeId) };
+    });
+  }
+
+  /** Runs once, the first time this phone is connected to the shared list. */
+  function linkPhone({ cloud, confirmed, addMine }) {
+    if (hasOwnList()) {
+      try {
+        localStorage.setItem(STORAGE_KEY + ':before-sync', JSON.stringify(state));
+      } catch (_) { /* a safety copy only */ }
+    }
+    if (cloud) {
+      const mine = state;
+      state = freshState();
+      Object.assign(state.settings, { name: mine.settings.name, theme: mine.settings.theme, nepali: mine.settings.nepali });
+      state.stores = [];
+      applyRecords([...cloud].map(([path, data]) => ({ path, data })));
+      if (addMine) mergeOwnList(mine);
+    }
+    syncInfo = { enabled: true, linked: true, confirmed: Object.assign(Object.create(null), confirmed) };
+    persist();
+    render();
+  }
+
+  /** Signing out removes the shared list from this phone. An unshared list is left alone. */
+  function unlinkPhone() {
+    if (syncInfo.linked) {
+      const { name, theme, nepali } = state.settings;
+      state = freshState();
+      Object.assign(state.settings, { name, theme, nepali });
+      ui.filter = 'all';
+      ui.target = 'auto';
+    }
+    syncInfo = noSync();
+    persist();
+    render();
+  }
+
+  function askMerge() {
+    const dialog = $('merge-dialog');
+    $('merge-message').textContent = state.items.length
+      ? `This phone already has its own list with ${plural(state.items.length, 'item')}.`
+      : 'This phone already has its own history or shops.';
+    dialog.returnValue = '';
+    openDialog(dialog);
+    return new Promise((resolve) => {
+      dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true });
+    });
+  }
+
+  const SYNC_LABELS = {
+    off: 'Sign in to share between phones',
+    connecting: 'Connecting…',
+    saving: 'Saving…',
+    synced: 'Synced',
+    offline: 'Offline · changes will sync later',
+    'signed-out': 'Signed out · tap to sign in again',
+    denied: 'No access yet · tap for help',
+    error: 'Sync problem · tap for details'
+  };
+
+  function renderSyncStatus() {
+    if (!cloudSync) return;
+    const status = cloudSync.status();
+    const pill = $('sync-pill');
+    pill.hidden = false;
+    pill.dataset.status = status;
+    $('sync-pill-text').textContent = SYNC_LABELS[status];
+    if (ui.tab === 'settings') renderAccount();
+  }
+
+  function renderAccount() {
+    $('sync-card').hidden = !cloudSync;
+    if (!cloudSync) return;
+    const status = cloudSync.status();
+    const user = cloudSync.user();
+    const askToSignIn = status === 'off' || status === 'signed-out';
+    $('signin-form').hidden = !askToSignIn;
+    $('sync-account').hidden = askToSignIn;
+    $('signin-lead').textContent = status === 'signed-out'
+      ? 'Please type the family password again to keep sharing. Your list is still on this phone.'
+      : 'Type your family password to see the same list on every phone.';
+    $('sync-status').dataset.status = status;
+    $('sync-status').textContent = {
+      connecting: 'Connecting…',
+      saving: 'Saving your changes…',
+      synced: 'Up to date. Changes appear on other signed-in phones.',
+      offline: 'No connection. Keep using the list. Changes are sent when you are back online.',
+      denied: 'Firebase has not allowed this sign-in to open the list yet.',
+      error: 'Something went wrong while syncing. Your list is safe on this phone.'
+    }[status] || '';
+    $('sync-denied').hidden = status !== 'denied';
+    $('sync-uid').textContent = user ? user.uid : '';
+    $('retry-btn').hidden = !['denied', 'error', 'offline'].includes(status);
+    $('signout-btn').hidden = !user;
+  }
+
+  const SIGN_IN_ERRORS = {
+    'auth/invalid-credential': 'That password is not correct.',
+    'auth/wrong-password': 'That password is not correct.',
+    'auth/user-not-found': 'That password is not correct.',
+    'auth/invalid-email': 'The family account is not set up correctly.',
+    'auth/missing-password': 'Please type the family password.',
+    'auth/user-disabled': 'The family account is turned off in Firebase.',
+    'auth/too-many-requests': 'Too many tries. Please wait a few minutes.',
+    'auth/network-request-failed': 'No connection. Please check your internet.',
+    'auth/operation-not-allowed': 'Email sign-in is not turned on in Firebase yet.',
+    'auth/configuration-not-found': 'Sign-in is not set up in Firebase yet.'
+  };
+
+  function showSignInError(message) {
+    $('signin-error').textContent = message;
+    $('signin-error').hidden = !message;
+  }
+
+  const signInMessage = (error) => SIGN_IN_ERRORS[error.code] || `Could not sign in (${error.code || 'unknown error'}).`;
+
+  async function onSignIn(event) {
+    event.preventDefault();
+    const button = $('signin-btn');
+    showSignInError('');
+    button.disabled = true;
+    button.textContent = 'Signing in…';
+    try {
+      await cloudSync.signIn($('signin-password').value);
+      $('signin-password').value = '';
+      $('signin-show').checked = false;
+      $('signin-password').type = 'password';
+    } catch (error) {
+      console.warn('Sign-in failed', error);
+      showSignInError(signInMessage(error));
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Sign in';
+    }
+  }
+
+  function onSignOut() {
+    const unsent = cloudSync.unsent();
+    let message = 'Your list stays on this phone.';
+    if (syncInfo.linked) {
+      message = unsent
+        ? 'Some changes have not been sent yet. If you sign out now, they will be lost. Connect to the internet first to keep them.'
+        : 'The shared list will be removed from this phone. It stays saved online and returns when you sign in again.';
+    }
+    confirmBox({ title: 'Sign out?', message, okLabel: 'Sign out', danger: unsent > 0 }, () => {
+      cloudSync.signOut().catch((error) => console.warn('Sign-out problem', error));
+    });
+  }
+
+  async function copyUserId() {
+    try {
+      await navigator.clipboard.writeText($('sync-uid').textContent);
+      toast('User ID copied');
+    } catch (_) {
+      window.prompt('Copy your user ID:', $('sync-uid').textContent);
+    }
+  }
+
+  function startSync() {
+    if (!window.SHOP_SYNC || !window.createShopSync) return;
+    cloudSync = window.createShopSync(window.SHOP_SYNC, {
+      records: sharedRecords,
+      clean: cleanRecord,
+      apply: applyRecords,
+      confirmed: () => syncInfo.confirmed,
+      persist,
+      refresh: render,
+      ready: pruneHistory,
+      status: renderSyncStatus,
+      isEnabled: () => syncInfo.enabled,
+      setEnabled: () => {
+        if (syncInfo.enabled) return;
+        syncInfo.enabled = true;
+        persist();
+      },
+      isLinked: () => syncInfo.linked,
+      hasOwnList,
+      askMerge,
+      link: linkPhone,
+      unlink: unlinkPhone
+    });
+
+    $('signin-form').addEventListener('submit', onSignIn);
+    $('signin-user').value = window.SHOP_SYNC.familyEmail;
+    $('signin-show').addEventListener('change', (e) => { $('signin-password').type = e.target.checked ? 'text' : 'password'; });
+    $('signout-btn').addEventListener('click', onSignOut);
+    $('retry-btn').addEventListener('click', () => cloudSync.retry());
+    $('copy-uid-btn').addEventListener('click', copyUserId);
+    document.querySelectorAll('#merge-dialog [data-choice]').forEach((button) => {
+      button.addEventListener('click', () => $('merge-dialog').close(button.dataset.choice));
+    });
+    cloudSync.start();
   }
 
   /* ───────────────────────── Page ───────────────────────── */
@@ -1233,6 +1607,7 @@
     $('backup-btn').addEventListener('click', saveBackup);
     $('restore-input').addEventListener('change', restoreBackup);
     $('reset-btn').addEventListener('click', eraseAll);
+    $('set-history').addEventListener('change', changeHistoryLimit);
 
     document.querySelectorAll('dialog').forEach((dialog) => {
       dialog.addEventListener('click', (event) => {
@@ -1245,7 +1620,11 @@
     // Keeps two open tabs from overwriting each other.
     window.addEventListener('storage', (event) => {
       if (event.key !== STORAGE_KEY) return;
-      state = loadState();
+      ({ state, syncInfo } = loadSaved());
+      if (cloudSync) {
+        cloudSync.detach();
+        cloudSync.push(); // does nothing unless this tab is connected
+      }
       applyTheme();
       render();
     });
@@ -1253,6 +1632,9 @@
 
     applyTheme();
     showTab();
+    startSync();
+    // A shared list is tidied only after the latest settings arrive from the server.
+    if (!syncInfo.enabled) pruneHistory();
 
     // Asks the browser not to clear the saved list when storage runs low.
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

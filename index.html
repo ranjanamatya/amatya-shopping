@@ -35,6 +35,7 @@
     <main>
       <!-- ============ LIST ============ -->
       <section class="view" id="view-list" aria-label="My list">
+        <a class="sync-pill" id="sync-pill" href="#settings" hidden><i aria-hidden="true"></i><span id="sync-pill-text" role="status"></span></a>
         <div class="addbar">
           <form id="add-form" autocomplete="off">
             <input id="add-input" type="text" enterkeyhint="done" autocapitalize="sentences"
@@ -71,6 +72,38 @@
 
       <!-- ============ SETTINGS ============ -->
       <section class="view" id="view-settings" aria-label="Settings" hidden>
+        <div class="card" id="sync-card" hidden>
+          <h2>Share between phones</h2>
+          <form id="signin-form">
+            <p class="muted" id="signin-lead">Type your family password to see the same list on every phone.</p>
+            <!-- Lets the phone's password manager save the password. -->
+            <input id="signin-user" type="text" autocomplete="username" tabindex="-1" aria-hidden="true" readonly hidden>
+            <label class="field">
+              <span>Family password</span>
+              <input id="signin-password" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+            </label>
+            <label class="switch show-password">
+              <span>Show password</span>
+              <input id="signin-show" type="checkbox" role="switch">
+            </label>
+            <p class="form-error" id="signin-error" role="alert" hidden></p>
+            <button class="btn btn-primary btn-block" id="signin-btn" type="submit">Sign in</button>
+          </form>
+          <div id="sync-account" hidden>
+            <p class="sync-title">Family sharing is on</p>
+            <p class="sync-status" id="sync-status" role="status"></p>
+            <div id="sync-denied" hidden>
+              <p class="muted">Add this user ID to the Firebase rules and publish them, then tap “Try again”.</p>
+              <code class="sync-uid" id="sync-uid"></code>
+              <button class="btn btn-soft btn-block" id="copy-uid-btn" type="button">Copy user ID</button>
+            </div>
+            <div class="button-row">
+              <button class="btn btn-soft" id="retry-btn" type="button">Try again</button>
+              <button class="btn btn-danger-text" id="signout-btn" type="button">Sign out</button>
+            </div>
+          </div>
+        </div>
+
         <div class="card">
           <h2>About you</h2>
           <label class="field">
@@ -120,7 +153,16 @@
 
         <div class="card">
           <h2>Keep my list safe</h2>
-          <p class="muted">Your list is saved only on this device. Save a backup now and then, or use it to move your list to a new phone.</p>
+          <p class="muted" id="storage-note">Your list is saved only on this device. Save a backup now and then, or use it to move your list to a new phone.</p>
+          <label class="field history-field">
+            <span>Keep shopping history for</span>
+            <select id="set-history">
+              <option value="3">3 months</option>
+              <option value="6">6 months</option>
+              <option value="12">12 months</option>
+              <option value="0">Forever</option>
+            </select>
+          </label>
           <div class="button-row">
             <button class="btn btn-soft" id="backup-btn" type="button">Save backup</button>
             <label class="btn btn-soft file-btn">
@@ -255,6 +297,22 @@
     </form>
   </dialog>
 
+  <!-- ============ FIRST SIGN-IN ============ -->
+  <dialog id="merge-dialog" aria-labelledby="merge-title">
+    <div class="sheet" tabindex="-1" autofocus>
+      <div class="sheet-head">
+        <h2 id="merge-title">Add this phone’s list?</h2>
+        <button class="close-btn" type="button" data-close aria-label="Cancel sign in">✕</button>
+      </div>
+      <p class="muted" id="merge-message"></p>
+      <p class="muted">“Add to shared list” keeps both. “Use shared list only” removes this phone’s own list. Close this box to cancel signing in.</p>
+      <div class="stack">
+        <button class="btn btn-primary" type="button" data-choice="add">Add to shared list</button>
+        <button class="btn btn-soft" type="button" data-choice="skip">Use shared list only</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- ============ CONFIRM ============ -->
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">
     <div class="sheet" tabindex="-1" autofocus>
@@ -273,6 +331,8 @@
   </div>
 
   <script src="js/catalog.js"></script>
+  <script src="js/firebase-config.js"></script>
+  <script src="js/sync.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,31 @@
+// Who may open each shared list.
+// Paste this into Firebase: Firestore -> Rules -> Publish.
+//
+// Each app has one shared family account. Replace each PASTE_... with that account's
+// "User UID" from Firebase: Authentication -> Users.
+// Only the accounts listed can read or change that list. Everyone else is refused.
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOneOf(userIds) {
+      return request.auth != null && request.auth.uid in userIds;
+    }
+
+    // Amatya Shopping
+    match /lists/amatya-shopping/{document=**} {
+      allow read, write: if isOneOf([
+        'PASTE_AMATYA_SHOPPING_USER_UID'
+      ]);
+    }
+
+    // Amatya Family Shopping
+    match /lists/amatya-family-shopping/{document=**} {
+      allow read, write: if isOneOf([
+        'PASTE_AMATYA_FAMILY_USER_UID'
+      ]);
+    }
+  }
+}
