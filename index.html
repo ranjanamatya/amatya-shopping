@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Amatya Shopping</title>
+  <meta name="description" content="A simple, private shopping list organised by shop.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#f3f5fa">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Amatya Shop">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <noscript><p class="noscript">Please turn on JavaScript to use Amatya Shopping.</p></noscript>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="icons/icon.svg" alt="" width="46" height="46">
+        <div>
+          <p class="greeting" id="greeting">Namaste 🙏</p>
+          <h1 id="page-title">Amatya Shopping</h1>
+        </div>
+      </div>
+      <button class="icon-btn" id="share-btn" type="button" aria-label="Share my list" title="Share my list">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>
+      </button>
+    </header>
+
+    <main>
+      <!-- ============ LIST ============ -->
+      <section class="view" id="view-list" aria-label="My list">
+        <div class="addbar">
+          <form id="add-form" autocomplete="off">
+            <input id="add-input" type="text" enterkeyhint="done" autocapitalize="sentences"
+              placeholder="Add item… milk, 2kg aalu" aria-label="Add an item"
+              role="combobox" aria-expanded="false" aria-controls="suggestions" aria-autocomplete="list" maxlength="300">
+            <button type="submit" class="add-btn" aria-label="Add item">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </form>
+          <ul class="suggestions" id="suggestions" role="listbox" hidden></ul>
+        </div>
+
+        <div id="summary"></div>
+        <nav class="chips" id="store-chips" aria-label="Filter by shop"></nav>
+        <div id="list-groups"></div>
+      </section>
+
+      <!-- ============ QUICK ADD ============ -->
+      <section class="view" id="view-add" aria-label="Quick add" hidden>
+        <div class="searchbar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="search-input" type="search" placeholder="Search items (English or Nepali)" aria-label="Search items" autocomplete="off" maxlength="80">
+        </div>
+        <p class="field-label">Add to shop</p>
+        <nav class="chips" id="target-chips" aria-label="Choose shop to add to"></nav>
+        <nav class="chips chips-soft" id="category-chips" aria-label="Choose category"></nav>
+        <div id="browse-content"></div>
+      </section>
+
+      <!-- ============ HISTORY ============ -->
+      <section class="view" id="view-history" aria-label="History" hidden>
+        <div id="history-content"></div>
+      </section>
+
+      <!-- ============ SETTINGS ============ -->
+      <section class="view" id="view-settings" aria-label="Settings" hidden>
+        <div class="card">
+          <h2>About you</h2>
+          <label class="field">
+            <span>Your name</span>
+            <input id="set-name" type="text" maxlength="30" placeholder="Type your name" autocomplete="off">
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span>Monthly budget (optional)</span>
+              <input id="set-budget" type="number" inputmode="decimal" min="0" step="1" placeholder="e.g. 800">
+            </label>
+            <label class="field field-small">
+              <span>Currency</span>
+              <select id="set-currency">
+                <option value="$">$</option>
+                <option value="रू">रू</option>
+                <option value="₹">₹</option>
+                <option value="£">£</option>
+                <option value="€">€</option>
+                <option value="¥">¥</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Look</h2>
+          <label class="field">
+            <span>Colour theme</span>
+            <select id="set-theme">
+              <option value="auto">Same as my phone</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+          <label class="switch">
+            <span>Show Nepali names (नेपाली)</span>
+            <input id="set-nepali" type="checkbox" role="switch">
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>My shops</h2>
+          <ul class="store-list" id="store-manager"></ul>
+          <button class="btn btn-soft btn-block" id="add-store-btn" type="button">+ Add a shop</button>
+        </div>
+
+        <div class="card">
+          <h2>Keep my list safe</h2>
+          <p class="muted">Your list is saved only on this device. Save a backup now and then, or use it to move your list to a new phone.</p>
+          <div class="button-row">
+            <button class="btn btn-soft" id="backup-btn" type="button">Save backup</button>
+            <label class="btn btn-soft file-btn">
+              Restore backup
+              <input id="restore-input" type="file" accept=".json,application/json">
+            </label>
+          </div>
+          <button class="btn btn-danger-text btn-block" id="reset-btn" type="button">Erase everything</button>
+        </div>
+
+        <div class="card">
+          <h2>Put it on your phone</h2>
+          <p class="muted"><strong>iPhone:</strong> open this page in Safari, tap Share, then “Add to Home Screen”.</p>
+          <p class="muted"><strong>Android:</strong> open this page in Chrome, tap ⋮, then “Add to Home screen” or “Install app”.</p>
+        </div>
+
+        <p class="footnote">Amatya Shopping · Made with ❤️</p>
+      </section>
+    </main>
+  </div>
+
+  <nav class="tabbar" aria-label="Main">
+    <a href="#list" data-tab="list">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8z"/><path d="M9 10V6.5a3 3 0 0 1 6 0V10"/></svg>
+      <span>My List</span>
+      <b class="badge" id="tab-badge" hidden></b>
+    </a>
+    <a href="#add" data-tab="add">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><path d="M17 14v6M14 17h6"/></svg>
+      <span>Quick Add</span>
+    </a>
+    <a href="#history" data-tab="history">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-1.8-3 1.8-3-1.8L6 21z"/><path d="M9 8h6M9 12h6"/></svg>
+      <span>History</span>
+    </a>
+    <a href="#settings" data-tab="settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+      <span>Settings</span>
+    </a>
+  </nav>
+
+  <!-- ============ EDIT ITEM ============ -->
+  <dialog id="item-dialog" aria-labelledby="item-dialog-title">
+    <form class="sheet" id="item-form" tabindex="-1" autofocus autocomplete="off">
+      <div class="sheet-head">
+        <h2 id="item-dialog-title">Edit item</h2>
+        <button class="close-btn" type="button" data-close aria-label="Close">✕</button>
+      </div>
+      <label class="field">
+        <span>Item name</span>
+        <input id="item-name" type="text" maxlength="80" required>
+      </label>
+      <div class="field">
+        <span>How much?</span>
+        <div class="qty-row">
+          <div class="stepper">
+            <button type="button" id="qty-minus" aria-label="Less">−</button>
+            <input id="item-qty" type="number" inputmode="decimal" min="0.01" max="9999" step="any" aria-label="Quantity" required>
+            <button type="button" id="qty-plus" aria-label="More">+</button>
+          </div>
+          <select id="item-unit" aria-label="Unit"></select>
+        </div>
+      </div>
+      <fieldset class="field">
+        <legend>Which shop?</legend>
+        <div class="radio-chips" id="item-stores"></div>
+      </fieldset>
+      <div class="field-row">
+        <label class="field">
+          <span id="item-price-label">Price (total)</span>
+          <input id="item-price" type="number" inputmode="decimal" min="0" max="100000" step="0.01" placeholder="Optional">
+        </label>
+        <label class="field">
+          <span>Category</span>
+          <select id="item-cat"></select>
+        </label>
+      </div>
+      <label class="field">
+        <span>Note</span>
+        <input id="item-note" type="text" maxlength="140" placeholder="e.g. the blue packet">
+      </label>
+      <div class="sheet-actions">
+        <button class="btn btn-danger-text" type="button" id="item-delete">Delete</button>
+        <button class="btn btn-primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ FINISH SHOPPING ============ -->
+  <dialog id="finish-dialog" aria-labelledby="finish-title">
+    <form class="sheet" id="finish-form" tabindex="-1" autofocus autocomplete="off">
+      <div class="sheet-head">
+        <h2 id="finish-title">Finish shopping</h2>
+        <button class="close-btn" type="button" data-close aria-label="Close">✕</button>
+      </div>
+      <p class="muted" id="finish-info"></p>
+      <label class="field">
+        <span id="finish-total-label">Total paid (optional)</span>
+        <input id="finish-total" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" placeholder="From your receipt">
+      </label>
+      <p class="hint" id="finish-hint"></p>
+      <div class="sheet-actions">
+        <button class="btn btn-soft" type="button" data-close>Not yet</button>
+        <button class="btn btn-primary" type="submit">Save to history</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ SHOP EDITOR ============ -->
+  <dialog id="store-dialog" aria-labelledby="store-dialog-title">
+    <form class="sheet" id="store-form" tabindex="-1" autofocus autocomplete="off">
+      <div class="sheet-head">
+        <h2 id="store-dialog-title">Shop</h2>
+        <button class="close-btn" type="button" data-close aria-label="Close">✕</button>
+      </div>
+      <label class="field">
+        <span>Shop name</span>
+        <input id="store-name" type="text" maxlength="30" required placeholder="e.g. Everest Mart">
+      </label>
+      <fieldset class="field">
+        <legend>Icon</legend>
+        <div class="radio-chips" id="store-emojis"></div>
+      </fieldset>
+      <fieldset class="field">
+        <legend>Colour</legend>
+        <div class="radio-chips" id="store-colors"></div>
+      </fieldset>
+      <div class="sheet-actions">
+        <button class="btn btn-danger-text" type="button" id="store-delete">Delete shop</button>
+        <button class="btn btn-primary" type="submit">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ CONFIRM ============ -->
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="sheet" tabindex="-1" autofocus>
+      <h2 id="confirm-title"></h2>
+      <p class="muted" id="confirm-message"></p>
+      <div class="sheet-actions">
+        <button class="btn btn-soft" type="button" data-close>Cancel</button>
+        <button class="btn btn-primary" type="button" id="confirm-ok">OK</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+    <span id="toast-text"></span>
+    <button type="button" id="toast-action" hidden></button>
+  </div>
+
+  <script src="js/catalog.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
